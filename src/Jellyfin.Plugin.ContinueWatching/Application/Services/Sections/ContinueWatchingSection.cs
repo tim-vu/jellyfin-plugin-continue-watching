@@ -101,11 +101,10 @@ public sealed class ContinueWatchingSection(
                 .Select(s => s.NowPlayingItem.Id)];
         }
 
+        // The library query can't sort by cursor, so paging has to happen after sorting below.
         QueryResult<BaseItem> itemsResult = libraryManager.GetItemsResult(
             new InternalItemsQuery(user)
             {
-                StartIndex = startIndex,
-                Limit = limit,
                 ParentId = Guid.Empty,
                 Recursive = true,
                 DtoOptions = dtoOptions,
@@ -123,11 +122,17 @@ public sealed class ContinueWatchingSection(
 
         var cursorByItemId = cursors.ToDictionary(GetItemId);
 
-        var results = dtoService.GetBaseItemDtos(itemsResult.Items, dtoOptions, user)
+        var pagedItems = itemsResult.Items
+            .Where(i => cursorByItemId.ContainsKey(i.Id))
+            .OrderByDescending(i => cursorByItemId[i.Id].UpdatedAt)
+            .Skip(startIndex ?? 0)
+            .Take(limit ?? int.MaxValue)
+            .ToList();
+
+        var results = dtoService.GetBaseItemDtos(pagedItems, dtoOptions, user)
             .Select(i => (Item: i, Cursor: cursorByItemId.GetValueOrDefault(i.Id)))
             .Where(p => p.Cursor is not null)
             .Cast<(BaseItemDto Item, Cursor Cursor)>()
-            .OrderByDescending(CursorUpdatedAt)
             .Select(UpdateUserData)
             .Select(p => p.Item)
             .ToList();
@@ -150,11 +155,6 @@ public sealed class ContinueWatchingSection(
             }
 
             return arg;
-        }
-
-        static DateTimeOffset CursorUpdatedAt((BaseItemDto Item, Cursor Cursor) arg)
-        {
-            return arg.Cursor.UpdatedAt;
         }
 
         return new QueryResult<BaseItemDto>(
